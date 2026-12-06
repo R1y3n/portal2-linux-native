@@ -16,12 +16,13 @@ env:
   SRCROOT: portal2_src-main/portal2_src-main
   CFG: ${{ github.event.inputs.cfg || 'release' }}
   GCC_DIR: /opt/gcc-4.6
-  LD_LIBRARY_PATH: /opt/gcc-4.6/usr/lib/x86_64-linux-gnu:/opt/gcc-4.6/usr/lib:/opt/gcc-4.6/usr/lib32:${{ env.LD_LIBRARY_PATH }}
 
 jobs:
   build:
     runs-on: ubuntu-22.04
     timeout-minutes: 60
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout repository
@@ -46,6 +47,7 @@ jobs:
           echo "CXX=/opt/gcc-4.6/usr/bin/g++-4.6" >> $GITHUB_ENV
           echo "AR=/opt/gcc-4.6/usr/bin/ar" >> $GITHUB_ENV
           echo "PATH=/opt/gcc-4.6/usr/bin:$PATH" >> $GITHUB_ENV
+          echo "LD_LIBRARY_PATH=/opt/gcc-4.6/usr/lib/x86_64-linux-gnu:/opt/gcc-4.6/usr/lib:/opt/gcc-4.6/usr/lib32${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> $GITHUB_ENV
           /opt/gcc-4.6/usr/bin/gcc-4.6 --version
           /opt/gcc-4.6/usr/bin/g++-4.6 --version
 
