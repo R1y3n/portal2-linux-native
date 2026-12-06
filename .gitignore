@@ -1,0 +1,37 @@
+# Portal 2 Linux Native Build — .gitignore
+
+# --- User-provided source code (bring your own) ---
+# These directories are intentionally NOT tracked. Users must supply their own
+# copy of the Portal 2 source tree and prebuilt libraries.
+Portal.2.Libraries/
+portal2_src-main/
+assets/
+.gitignore
+# --- Build output (generated at build time) ---
+*.mak
+Makefile
+linux/
+lib/linux/
+obj/
+*.o
+*.oxx
+*.P
+*.pdb
+*.dbg
+TAGS
+*.map
+
+# --- IDE / editor artifacts ---
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# --- OS ---
+Thumbs.db
+ehthumbs.db
+
+# --- Temporary / planning ---
+plan.txt

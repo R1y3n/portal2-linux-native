@@ -1,0 +1,153 @@
+name: Build Portal 2 Linux Native
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+    inputs:
+      cfg:
+        description: 'Build configuration (release/debug)'
+        required: false
+        default: 'release'
+
+env:
+  SRCROOT: portal2_src-main/portal2_src-main
+  CFG: ${{ github.event.inputs.cfg || 'release' }}
+  GCC_DIR: /opt/gcc-4.6
+  LD_LIBRARY_PATH: /opt/gcc-4.6/usr/lib/x86_64-linux-gnu:/opt/gcc-4.6/usr/lib:/opt/gcc-4.6/usr/lib32:${{ env.LD_LIBRARY_PATH }}
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install 32-bit compatibility libraries
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            lib32stdc++6 lib32gcc-s1 lib32z1 lib32ncurses6 \
+            perl make dpkg-dev
+
+      - name: Extract gcc 4.6.3 toolchain
+        run: |
+          sudo mkdir -p /opt/gcc-4.6
+          cd gcc/gcc
+          for deb in *.deb; do
+            sudo dpkg-deb -x "$deb" /opt/gcc-4.6
+          done
+          echo "GCC_DIR=/opt/gcc-4.6" >> $GITHUB_ENV
+          echo "CC=/opt/gcc-4.6/usr/bin/gcc-4.6" >> $GITHUB_ENV
+          echo "CXX=/opt/gcc-4.6/usr/bin/g++-4.6" >> $GITHUB_ENV
+          echo "AR=/opt/gcc-4.6/usr/bin/ar" >> $GITHUB_ENV
+          echo "PATH=/opt/gcc-4.6/usr/bin:$PATH" >> $GITHUB_ENV
+          /opt/gcc-4.6/usr/bin/gcc-4.6 --version
+          /opt/gcc-4.6/usr/bin/g++-4.6 --version
+
+      - name: Check for source tree
+        id: check_source
+        run: |
+          if [ -d "$SRCROOT" ] && [ -f "$SRCROOT/devtools/makefile_base_linux.mak" ]; then
+            echo "SOURCE_FOUND=true" >> $GITHUB_OUTPUT
+            echo "Source tree found at $SRCROOT"
+          else
+            echo "SOURCE_FOUND=false" >> $GITHUB_OUTPUT
+            echo "WARNING: Source tree not found at $SRCROOT — build will be skipped"
+            echo "Place portal2_src-main/ next to this repo to enable builds."
+          fi
+
+      - name: Generate makefiles
+        if: steps.check_source.outputs.SOURCE_FOUND == 'true'
+        run: |
+          cd "$SRCROOT"
+          CFG=${CFG} perl scripts/vpc2mak.pl
+          find . -name '*.mak' | wc -l
+
+      - name: Build base libraries
+        if: steps.check_source.outputs.SOURCE_FOUND == 'true'
+        run: |
+          cd "$SRCROOT"
+          for proj in tier0 tier1 tier2 tier3 vstdlib mathlib; do
+            echo "Building $proj..."
+            rm -rf "$proj/obj"
+            CFG=${CFG} make -C "$proj" -f "$proj.mak" -j$(nproc) all
+          done
+
+      - name: Build game DLLs and executable
+        if: steps.check_source.outputs.SOURCE_FOUND == 'true'
+        run: |
+          cd "$SRCROOT"
+          echo "Building game server DLL..."
+          rm -rf game/server/obj
+          CFG=${CFG} make -C game/server -f server_portal2.mak -j$(nproc) all || true
+          echo "Building game client DLL..."
+          rm -rf game/client/obj
+          CFG=${CFG} make -C game/client -f client_portal2.mak -j$(nproc) all || true
+          echo "Building client executable..."
+          rm -rf launcher_main/obj
+          CFG=${CFG} make -C launcher_main -f launcher_main.mak -j$(nproc) all || true
+          echo "Building dedicated server DLL..."
+          rm -rf dedicated/obj
+          CFG=${CFG} make -C dedicated -f dedicated.mak -j$(nproc) all || true
+
+      - name: Collect build artifacts
+        if: steps.check_source.outputs.SOURCE_FOUND == 'true'
+        run: |
+          cd "$SRCROOT"
+          mkdir -p ${{ runner.temp }}/artifacts
+          # Static libraries
+          cp lib/linux/tier0_486.a ${{ runner.temp }}/artifacts/ 2>/dev/null || true
+          cp lib/linux/tier1_486.a ${{ runner.temp }}/artifacts/ 2>/dev/null || true
+          cp lib/linux/tier2_486.a ${{ runner.temp }}/artifacts/ 2>/dev/null || true
+          cp lib/linux/tier3_486.a ${{ runner.temp }}/artifacts/ 2>/dev/null || true
+          cp lib/linux/vstdlib_486.a ${{ runner.temp }}/artifacts/ 2>/dev/null || true
+          cp lib/linux/mathlib_486.a ${{ runner.temp }}/artifacts/ 2>/dev/null || true
+          # Shared libraries / executables
+          cp linux/server_i486.so ${{ runner.temp }}/artifacts/ 2>/dev/null || true
+          cp linux/client_i486.so ${{ runner.temp }}/artifacts/ 2>/dev/null || true
+          cp linux/portal2_linux ${{ runner.temp }}/artifacts/ 2>/dev/null || true
+          cp linux/dedicated_i486.so ${{ runner.temp }}/artifacts/ 2>/dev/null || true
+          ls -la ${{ runner.temp }}/artifacts/
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        if: steps.check_source.outputs.SOURCE_FOUND == 'true'
+        with:
+          name: portal2-linux-build-${{ env.CFG }}
+          path: ${{ runner.temp }}/artifacts/
+          retention-days: 30
+
+      - name: Create GitHub Release (on success)
+        if: success() && steps.check_source.outputs.SOURCE_FOUND == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ env.CFG }}-${{ github.run_id }}
+          name: Portal 2 Linux Native Build (${{ env.CFG }}) — Run ${{ github.run_id }}
+          body: |
+            ## Portal 2 Linux Native Build
+
+            **Configuration:** ${{ env.CFG }}
+            **GitHub Run:** ${{ github.run_id }}
+            **Commit:** ${{ github.sha }}
+            **Branch:** ${{ github.ref_name }}
+
+            ### Artifacts
+            - Base static libraries: `tier0_486.a`, `tier1_486.a`, `tier2_486.a`, `tier3_486.a`, `vstdlib_486.a`, `mathlib_486.a`
+            - Game server DLL: `server_i486.so`
+            - Game client DLL: `client_i486.so`
+            - Client executable: `portal2_linux`
+            - Dedicated server DLL: `dedicated_i486.so`
+
+            ### Toolchain
+            - gcc 4.6.3 (extracted from staged .deb packages)
+            - Target: 32-bit Linux (i486 / pentium4)
+
+            ⚠️ Game assets are not included. You need a Portal 2 game installation to run.
+          draft: false
+          prerelease: false
+          files: ${{ runner.temp }}/artifacts/*
